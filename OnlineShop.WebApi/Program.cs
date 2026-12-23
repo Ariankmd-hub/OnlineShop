@@ -8,6 +8,11 @@ using OnlineShop.Domain.IRepository;
 using OnlineShop.Infrastructure.Persistence;
 using OnlineShop.Infrastructure.Repository;
 using OnlineShop.WebApi.Exceptions;
+using Microsoft.AspNetCore.Identity;
+using OnlineShop.Domain.Identity;
+using OnlineShop.Application.Common.Interfaces;
+using OnlineShop.Infrastructure.Identity;
+
 
 
 
@@ -21,10 +26,28 @@ builder.Services.AddValidatorsFromAssembly(typeof(GetAllProductsQuery).Assembly)
 
 builder.Services.AddTransient(typeof(IPipelineBehavior<,>), typeof(ValidationBehavior<,>));
 
-
 // Add Db Context
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("DefaultConnection")));
+
+
+// Add identity
+builder.Services.AddIdentity<ApplicationUser, IdentityRole<Guid>>(options =>
+{
+    // تنظیمات دلخواه پسورد
+    options.Password.RequireDigit = false;
+    options.Password.RequireLowercase = false;
+    options.Password.RequireUppercase = false;
+    options.Password.RequireNonAlphanumeric = false;
+    options.Password.RequiredLength = 8;
+})
+.AddEntityFrameworkStores<AppDbContext>()
+.AddDefaultTokenProviders();
+
+// JWT TOKEN
+builder.Services.AddScoped<IJwtTokenGenerator, JwtTokenGenerator>();
+
+
 
 // Add Scooped
 builder.Services.AddScoped(typeof(IGenericRepository<>), typeof(GenericRepository<>));

@@ -31,12 +31,14 @@ namespace OnlineShop.WebApi.Controllers
 
 
         }
-        [HttpPost]
-        public async Task<IActionResult> CreateOrder(Guid id , CancellationToken cancellationToken) 
+        
+        [HttpPost("{cartId:guid}")]
+        public async Task<IActionResult> CreateOrder(Guid cartId , CancellationToken cancellationToken) 
         {
             try
             {
-                var orderId = await _mediator.Send(new CreateOrderCommand(id), cancellationToken);
+                var orderId = await _mediator.Send
+                    (new CreateOrderCommand(cartId), cancellationToken);
                 return Ok(orderId);
 
             }

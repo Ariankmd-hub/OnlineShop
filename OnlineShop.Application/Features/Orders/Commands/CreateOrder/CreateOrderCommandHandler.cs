@@ -4,22 +4,20 @@ using OnlineShop.Domain.IRepository;
 
 namespace OnlineShop.Application.Features.Orders.Commands.CreateOrder
 {
-    public class CreateOrderCommandHandler :
-        IRequestHandler<CreateOrderCommand, Guid>
+    public class CreateOrderCommandHandler : IRequestHandler<CreateOrderCommand, Guid>
     {
         private readonly IUnitOfWork _unitOfWork;
-        
         private readonly ICartItemRepository _cartItemRepository;
-
         private readonly IGenericRepository<Order> _orderRepository;
         private readonly IGenericRepository<OrderItem> _orderItemRepository;
-
         private readonly IGenericRepository<Product> _productRepository;
-
         private readonly IGenericRepository<Cart> _cartRepository;
-        public CreateOrderCommandHandler
-            (IUnitOfWork unitOfWork, IGenericRepository<Cart> cartRepository,
-            ICartItemRepository cartItemRepository, IGenericRepository<Order> orderRepository,
+
+        public CreateOrderCommandHandler(
+            IUnitOfWork unitOfWork,
+            IGenericRepository<Cart> cartRepository,
+            ICartItemRepository cartItemRepository,
+            IGenericRepository<Order> orderRepository,
             IGenericRepository<OrderItem> orderItemRepository,
             IGenericRepository<Product> productRepository)
         {
@@ -30,57 +28,79 @@ namespace OnlineShop.Application.Features.Orders.Commands.CreateOrder
             _orderRepository = orderRepository;
             _productRepository = productRepository;
         }
-        
-        public async Task<Guid> Handle
-            (CreateOrderCommand request, CancellationToken cancellationToken)
-        {
-            Cart? cart = await _cartRepository.GetByIdAsync(request.CartId,cancellationToken);
-            if(cart == null) 
-            {
-                throw new KeyNotFoundException($"There is Cart with {request.CartId} Id");
-            }
-            var cartItems = await _cartItemRepository.GetByCartIdAsync(request.CartId,cancellationToken);
 
-            // why we created here?  to give OrderId to our OrderItems
-            Order order = new Order
+        public async Task<Guid> Handle(CreateOrderCommand request, CancellationToken cancellationToken)
+        {
+            // CHECKIN IF THERE IS CART .
+            Cart? cart = await _cartRepository.GetByIdAsync(request.CartId, cancellationToken);
+            if (cart == null)
             {
-                TotalAmount = 0
-            };
+                throw new KeyNotFoundException($"Cart with Id {request.CartId} not found.");
+            }
+
+            // GETTING CARTITEMS AND SEE IF THEY ARE EMPTY .
+            var cartItems = await _cartItemRepository.GetByCartIdAsync(request.CartId, cancellationToken);
             if (!cartItems.Any())
             {
                 throw new InvalidOperationException("Cannot create an order from an empty cart.");
             }
 
+            // ۳. فاز اعتبارسنجی: بررسی وجود کالا و بررسی موجودی انبار برای همه آیتم‌ها
+            var productsDict = new Dictionary<Guid, Product>();
 
-            foreach (var cartItem in cartItems) 
+            foreach (var cartItem in cartItems)
             {
-                Product? Product = 
-                    await _productRepository.GetByIdAsync(cartItem.ProductId,cancellationToken);
-                if (Product == null) 
+                // CHECKING EACH PRODUCT IN CARTITEMS .
+                Product? product = await _productRepository.GetByIdAsync(cartItem.ProductId, cancellationToken);
+                if (product == null)
                 {
-                    throw new KeyNotFoundException($"There is Product with {cartItem.ProductId} Id");
+                    throw new KeyNotFoundException($"Product with Id {cartItem.ProductId} not found.");
                 }
 
-                OrderItem orderItem = new OrderItem()
+                // LOGIC : STOCK < QUANTITY
+                if (product.Stock < cartItem.Quantity)
+                {
+                    throw new InvalidOperationException($"Insufficient stock for product '{product.Name}'. Available: {product.Stock}, Requested: {cartItem.Quantity}");
+                }
+
+                // نگه‌داشتن محصول برای استفاده در فاز بعدی (تا دوباره کوئری نزنیم)
+                productsDict[cartItem.ProductId] = product;
+            }
+
+            // ۴. Create Order
+            Order order = new Order
+            {
+                TotalAmount = 0
+            };
+
+            foreach (var cartItem in cartItems)
+            {
+                var product = productsDict[cartItem.ProductId];
+
+                // make orderitem
+                OrderItem orderItem = new OrderItem
                 {
                     Quantity = cartItem.Quantity,
-                    UnitPrice = Product.Price,
+                    UnitPrice = product.Price,
                     OrderId = order.Id,
-                    ProductId = cartItem.ProductId,
-
+                    ProductId = cartItem.ProductId
                 };
+
                 order.TotalAmount += (orderItem.UnitPrice * orderItem.Quantity);
+
+                // LOGIC : AFTER IT HAPPENT => STOCK - QUANTITY
+                product.Stock -= cartItem.Quantity;
+
                 await _orderItemRepository.AddAsync(orderItem, cancellationToken);
                 _cartItemRepository.Remove(cartItem);
-                
             }
-            await _orderRepository.AddAsync(order, cancellationToken);
-            
 
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
-            return order.Id;
+            await _orderRepository.AddAsync(order, cancellationToken);
 
            
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+            return order.Id;
         }
     }
 }
